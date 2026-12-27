@@ -76,7 +76,7 @@ TASK_TYPES = frozenset({"rescue", "supply", "medical", "hr"})
 TICKET_TITLE_MAX_LENGTH = 200
 TASK_NAME_MAX_LENGTH = 200
 # A ticket's description is free text the reporter writes for the volunteers. The column is unbounded,
-# so the limit is the product's: 300 characters, as the help-request form sets it.
+# so the limit is the product's: 300 characters.
 TICKET_DESCRIPTION_MAX_LENGTH = 300
 # Photo links a citizen may file with a request — the site's own limit, the same number its
 # form stops at (the prototype's TK_PHOTO_MAX in wg-photos.jsx). A ticket's cap, so attaching
