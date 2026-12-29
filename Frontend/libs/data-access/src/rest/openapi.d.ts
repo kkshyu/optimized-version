@@ -3268,6 +3268,11 @@ export interface components {
       /** Changes */
       changes: components['schemas']['ChangeResponse'][];
       /**
+       * Suggested By
+       * @description 合併站點修改建議的事件：被採用的建議人（actor 是審核人）；其他事件為空
+       */
+      suggested_by?: components['schemas']['SuggesterResponse'][];
+      /**
        * Raw
        * @description 原始 audit 負載；僅持有 audit.view 時附上（ADR-130）
        */
@@ -4479,6 +4484,16 @@ export interface components {
       old_channel_code?: string | null;
       /** Id Token */
       id_token?: string | null;
+    };
+    /**
+     * SuggesterResponse
+     * @description Someone whose suggestion a merge applied.
+     */
+    SuggesterResponse: {
+      /** Uuid */
+      uuid: string;
+      /** Name */
+      name: string | null;
     };
     /**
      * SuspectedRowResponse

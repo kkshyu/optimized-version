@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 os.environ["ENV"] = "testing"
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.core.permissions import Perm
 from app.models.audit import AuditLog
@@ -19,7 +19,9 @@ from app.models.auth import User
 from app.models.geo import Station
 from app.models.rbac import Permission, Role, RolePermissionAssign, UserRoleAssign
 from app.models.request import Tickets
-from tests.conftest import auth_headers_for, clear_audit_trail
+from app.models.station_property import StationUpdateSuggestion
+from app.services.suggestion import SuggestionDecision, merge_station_suggestions
+from tests.conftest import acting_as, auth_headers_for, clear_audit_trail
 
 BASE = "/api/v1/history"
 
@@ -351,3 +353,77 @@ async def test_an_auditor_receives_the_raw_payload(client, db_session, redis):
     event = resp.json()["data"][0]
     assert event["raw"][0]["new_values"]["search_text"] == "新"
     assert [c["field"] for c in event["changes"]] == ["status"]
+
+
+# --- who suggested a merged change ---
+
+
+async def _station_with_name_suggestions(db, owner_uuid: str, suggester_names: list[str]):
+    """A station, and one pending suggestion to rename it from each named suggester."""
+    station = Station(
+        uuid=uuidlib.uuid4(),
+        property_name="station",
+        created_by=owner_uuid,
+        name="光復國小避難所",
+        type="shelter",
+    )
+    db.add(station)
+    await db.flush()
+    suggesters = []
+    for name in suggester_names:
+        user = User(name=name)
+        db.add(user)
+        await db.flush()
+        suggesters.append(str(user.uuid))
+        db.add(
+            StationUpdateSuggestion(
+                target_type="station",
+                target_uuid=str(station.uuid),
+                field_name="name",
+                new_value="光復國小收容所",
+                status="pending",
+                created_by=str(user.uuid),
+            )
+        )
+    await db.flush()
+    return str(station.uuid), suggesters
+
+
+@pytest.mark.asyncio
+async def test_a_merged_suggestion_names_who_suggested_it(client, db_session, redis):
+    """The merge event carries the suggesters as well as the reviewer who merged."""
+    reviewer = await _user_with(db_session, redis, "Reviewer", Perm.STATION_VIEW_HISTORY, Perm.STATION_REVIEW)
+    station_uuid, suggesters = await _station_with_name_suggestions(db_session, reviewer, ["Ann", "Bob"])
+    await db_session.commit()
+    role = (await db_session.execute(select(Role).where(Role.name == "Reviewer-history-tests"))).scalar_one()
+    actor = acting_as(await db_session.get(User, reviewer), role)
+    # What the request middleware sets, so the trigger records the reviewer as the actor.
+    await db_session.execute(
+        text("SELECT set_config('app.current_user_id', :user, true)"), {"user": reviewer}
+    )
+    await merge_station_suggestions(
+        db_session,
+        actor=actor,
+        station_uuid=station_uuid,
+        decisions=[SuggestionDecision(station_uuid, "name", True, "光復國小收容所")],
+    )
+
+    resp = await client.get(f"{BASE}/stations/{station_uuid}", headers=_auth(reviewer))
+
+    merged = next(e for e in resp.json()["data"] if any(c["field"] == "name" for c in e["changes"]))
+    assert merged["actor"]["name"] == "Reviewer"
+    assert sorted((s["uuid"], s["name"]) for s in merged["suggested_by"]) == sorted(
+        zip(suggesters, ["Ann", "Bob"], strict=True)
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_direct_edit_names_no_suggester(client, db_session, redis):
+    """An event that did not come from a merge names nobody but its actor."""
+    owner = await _user_with(db_session, redis, "Keeper", Perm.STATION_VIEW_HISTORY)
+    station_uuid, _ = await _station_with_name_suggestions(db_session, owner, [])
+    await db_session.commit()
+
+    resp = await client.get(f"{BASE}/stations/{station_uuid}", headers=_auth(owner))
+
+    assert [e["suggested_by"] for e in resp.json()["data"]] == [[]]

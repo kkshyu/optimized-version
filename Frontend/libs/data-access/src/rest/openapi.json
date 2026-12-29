@@ -10481,6 +10481,14 @@
             "type": "array",
             "title": "Changes"
           },
+          "suggested_by": {
+            "items": {
+              "$ref": "#/components/schemas/SuggesterResponse"
+            },
+            "type": "array",
+            "title": "Suggested By",
+            "description": "合併站點修改建議的事件：被採用的建議人（actor 是審核人）；其他事件為空"
+          },
           "raw": {
             "anyOf": [
               {
@@ -13160,6 +13168,32 @@
         "type": "object",
         "title": "StepUp",
         "description": "Extra proof required to REPLACE or DELETE a contact (ADR-086/159).\n\nWhich field is required is decided by the backend, never by the client: an account with\na password must send `password`; an SSO-only account must send `old_channel_code`, the\ncode delivered to the contact being changed.\n\n`password` is **already frontend-hashed**, exactly like every other password field on\nthis API, and carries the same `min_length=6` (ADR-166). `_require_step_up` feeds it to\n`verify_password` against a hash derived from the frontend hash, so a plaintext value\ncan only ever come back as \"wrong password\"."
+      },
+      "SuggesterResponse": {
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "title": "Uuid"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uuid",
+          "name"
+        ],
+        "title": "SuggesterResponse",
+        "description": "Someone whose suggestion a merge applied."
       },
       "SuspectedRowResponse": {
         "properties": {

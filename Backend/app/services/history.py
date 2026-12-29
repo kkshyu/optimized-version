@@ -23,7 +23,7 @@ from app.models.auth import User
 from app.models.geo import Station
 from app.models.request import Tickets
 from app.models.secondary_location import SecondaryLocation
-from app.models.station_property import StationProperty
+from app.models.station_property import StationProperty, StationSuggestionMerge, StationUpdateSuggestion
 from app.models.team import Team
 from app.models.ticket_task import TaskAssignment, TaskProperty, TicketTask
 from app.services.authz import require_scope
@@ -261,6 +261,8 @@ class Event:
     actor_kind: str = "system"
     changes: list[Change] = field(default_factory=list)
     raw: list[dict] = field(default_factory=list)
+    # Whose suggestions a merge applied; the actor of such an event is the reviewer.
+    suggested_by: list[str] = field(default_factory=list)
 
 
 def _diff(old: dict | None, new: dict | None) -> dict[str, tuple]:
@@ -368,6 +370,41 @@ def build_events(rows: list[AuditLog]) -> list[Event]:
     return events
 
 
+# The outcomes of a suggestion whose value a merge wrote; a revoked one was written, then undone.
+_APPLIED_SUGGESTIONS = ("approved", "adopted_edited", "revoked")
+
+
+async def attach_suggesters(db: AsyncSession, events: list[Event], *, station_uuid: str | UUID) -> None:
+    """Name on each merge event the people whose suggestions it applied to that row.
+
+    A merge is written by the reviewer, so the audit trail only knows them. The suggesters are on
+    `station_update_suggestions`, joined to the event through the merge's own audit row, which
+    shares the transaction's timestamp with every row the merge changed.
+    """
+    suggestion = StationUpdateSuggestion
+    rows = (
+        await db.execute(
+            select(AuditLog.created_at, suggestion.target_uuid, suggestion.created_by)
+            .join(StationSuggestionMerge, StationSuggestionMerge.uuid == AuditLog.row_id)
+            .join(suggestion, suggestion.merge_uuid == StationSuggestionMerge.uuid)
+            .where(
+                AuditLog.table_name == "station_suggestion_merges",
+                AuditLog.action == "INSERT",
+                StationSuggestionMerge.station_uuid == str(station_uuid),
+                suggestion.status.in_(_APPLIED_SUGGESTIONS),
+            )
+            .order_by(suggestion.created_at)
+        )
+    ).all()
+    suggesters: dict[tuple, list[str]] = {}
+    for at, target_uuid, created_by in rows:
+        names = suggesters.setdefault((str(target_uuid), at), [])
+        if str(created_by) not in names:
+            names.append(str(created_by))
+    for event in events:
+        event.suggested_by = suggesters.get((str(event.row_id), event.at), [])
+
+
 # --- actor resolution (ADR-136) ---
 
 
@@ -393,6 +430,7 @@ def _referenced_user_uuids(events: list[Event]) -> set[str]:
     """
     referenced = {str(e.actor_uuid) for e in events if e.actor_uuid is not None}
     for event in events:
+        referenced.update(event.suggested_by)
         for change in event.changes:
             if change.table == _ASSIGNMENTS and change.field == "actor_uuid":
                 referenced.update(str(v) for v in (change.before, change.after) if v)
@@ -597,6 +635,9 @@ def render_events(events: list[Event], *, entity: str, names: dict, visibility: 
                 "is_removed": actor.is_removed,
             },
             "changes": changes,
+            "suggested_by": [
+                {"uuid": uuid, "name": names.get(uuid, (None, False))[0]} for uuid in event.suggested_by
+            ],
         }
         if visibility.audit:
             payload["raw"] = event.raw
@@ -642,6 +683,8 @@ async def load_timeline(
     events = build_events(rows)
 
     page = events[offset : offset + limit]
+    if entity == STATION:
+        await attach_suggesters(db, page, station_uuid=uuid)
     names = await resolve_actors(db, page) | await resolve_teams(db, page)
     visibility = await resolve_visibility(db, actor=actor, resource=resource, entity=entity, cache=cache)
 

@@ -35,6 +35,13 @@ class ChangeResponse(BaseModel):
     changed: bool | None = Field(default=None, description="true 代表有變更但不揭露值")
 
 
+class SuggesterResponse(BaseModel):
+    """Someone whose suggestion a merge applied."""
+
+    uuid: str
+    name: str | None
+
+
 class HistoryEventResponse(BaseModel):
     """One transaction, folded into a single event (ADR-134)."""
 
@@ -43,6 +50,10 @@ class HistoryEventResponse(BaseModel):
     entity: str
     actor: ActorResponse
     changes: list[ChangeResponse]
+    suggested_by: list[SuggesterResponse] = Field(
+        default_factory=list,
+        description="合併站點修改建議的事件：被採用的建議人（actor 是審核人）；其他事件為空",
+    )
     raw: list[dict] | None = Field(
         default=None, description="原始 audit 負載；僅持有 audit.view 時附上（ADR-130）"
     )
